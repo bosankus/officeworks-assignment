@@ -97,23 +97,128 @@ The emulator reaches your computer at `10.0.2.2`. For anything else, pass the ba
 
 ## How it fits together
 
+### Screens
+
 ```mermaid
 flowchart LR
-    subgraph App["Android app · Kotlin Multiplatform + Compose"]
-        direction LR
-        UI["Screens<br/>Home · Search · Detail · Enquiry"] --> VM["ViewModels<br/>one UiState each"]
-        VM --> UC["Use cases<br/>core:domain"]
-        UC --> Repo["Repositories + Ktor client<br/>core:data"]
+    Home["Home<br/>featured · category chips · search bar"] -- "tap a product" --> Detail["Product page"]
+    Home -- "search" --> Search["Search results"]
+    Search -- "tap a product" --> Detail
+    Detail -- "Enquire" --> Enquiry["Enquiry form"]
+    Enquiry -- "Send" --> Thanks["Thank you"]
+    Thanks -- "Back to product" --> Detail
+```
+
+### Architecture
+
+```mermaid
+flowchart LR
+    subgraph Android["Android app · Kotlin Multiplatform + Compose"]
+        direction TB
+        Shell["androidApp + shared<br/>MainActivity · Koin · AppNavHost"]
+        Cat["feature:catalogue<br/>Home · Search · Product page"]
+        Enq["feature:enquiry<br/>Enquiry form · Thank you"]
+        UI["core:ui<br/>theme · components · error messages · prices"]
+        Domain["core:domain<br/>use cases · repository interfaces · models"]
+        Data["core:data<br/>repositories · Ktor client · safeApiCall"]
+        Shell --> Cat
+        Shell --> Enq
+        Cat --> UI
+        Enq --> UI
+        Cat --> Domain
+        Enq --> Domain
+        Data -. "implements" .-> Domain
     end
-    Repo -- "REST API (API_CONTRACT.md)" --> API["Backend<br/>Node.js + Fastify"]
-    API -- "catalogue, cached 5 min" --> FS["Fake Store API"]
-    API -- "enquiry email, SMTP" --> Mail["Sales inbox<br/>Mailpit locally"]
-    UI -. "product images only" .-> FS
+    subgraph Backend["Backend · Node.js + Fastify"]
+        direction TB
+        Routes["Routes under /api/v1<br/>zod validation · rate limits"]
+        CatSvc["CatalogueService<br/>featured · categories · search"]
+        EnqSvc["EnquiryService<br/>+ IdempotencyGuard"]
+        Store["FakeStoreProductRepository<br/>cached 5 min, refreshed in background"]
+        Mail["SmtpEmailSender"]
+        Routes --> CatSvc
+        Routes --> EnqSvc
+        EnqSvc --> CatSvc
+        CatSvc --> Store
+        EnqSvc --> Mail
+    end
+    Data -- "HTTP JSON (API_CONTRACT.md)" --> Routes
+    Store -- "GET /products" --> FakeStore[("Fake Store API")]
+    Mail -- "SMTP" --> Inbox[("Sales inbox<br/>Mailpit locally")]
+    Cat -. "product images only" .-> FakeStore
+```
+
+Features never depend on `core:data` or on each other; `shared` wires the concrete classes with Koin.
+On the backend, `server.ts` is the only file that picks implementations, so swapping Fake Store or the
+email provider is a one-line change there.
+
+### Browsing: Home loads
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant Home as HomeScreen
+    participant VM as HomeViewModel
+    participant Repo as Use cases + repository
+    participant API as Backend /api/v1
+    participant FS as Fake Store
+    User->>Home: opens the app
+    Home->>VM: collects uiState (Loading)
+    par in parallel
+        VM->>Repo: featured products
+        Repo->>API: GET /products/featured
+    and
+        VM->>Repo: categories
+        Repo->>API: GET /categories
+    end
+    opt catalogue cache empty or older than 5 min
+        API->>FS: GET /products
+        FS-->>API: about 20 products
+    end
+    API-->>Repo: JSON
+    Repo-->>VM: DataResult Success or Failure
+    VM-->>Home: uiState Content or Error
+    Home-->>User: category chips and 5 featured products
+```
+
+Search, categories and the product page follow the same path with their own endpoints.
+
+### Enquiry: sent exactly once
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant Form as Enquiry screen + ViewModel
+    participant UC as SubmitEnquiryUseCase
+    participant API as Backend POST /enquiries
+    participant Guard as IdempotencyGuard
+    participant Mail as Sales inbox
+    Note over Form: one Idempotency-Key per form, reused on every retry
+    User->>Form: fills in the form, taps Send
+    Form->>UC: submit(form, key)
+    UC->>UC: validate with the same rules as the backend
+    alt invalid
+        UC-->>Form: field errors shown inline
+    else valid
+        UC->>API: POST /enquiries with Idempotency-Key
+        API->>Guard: run(key, fingerprint of the body)
+        alt new key
+            Guard->>Mail: send email to sales
+            API-->>UC: 201 with enquiryId
+            UC-->>Form: Thank you
+        else same key and same body (a retry)
+            Guard-->>API: original result, no second email
+            API-->>UC: 201 with the same enquiryId
+        else same key, different body
+            API-->>UC: 409
+        else email server down
+            API-->>UC: 502, key released so a retry is safe
+        end
+    end
 ```
 
 All product data comes from the backend; only product images load straight from the image URLs Fake
-Store provides (see DECISIONS.md, "Images"). Each enquiry carries an idempotency key, so a retry can't
-email sales twice.
+Store provides (see DECISIONS.md, "Images").
 
 ## Run the checks
 
