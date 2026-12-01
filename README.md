@@ -109,6 +109,59 @@ flowchart LR
     Thanks -- "Back to product" --> Detail
 ```
 
+### Module dependencies
+
+Arrows point from a module to what it depends on (taken from each `build.gradle.kts`).
+
+```mermaid
+flowchart TB
+    App["androidApp<br/>MainActivity, manifest"]
+    Shared["shared<br/>AppNavHost · Koin wiring"]
+
+    subgraph Features["Feature modules (never depend on each other)"]
+        direction LR
+        Cat["feature:catalogue<br/>Home · Search · Product page"]
+        Enq["feature:enquiry<br/>Enquiry form · Thank you"]
+        Future["feature:cart, feature:account, ...<br/>(future: same two dependencies)"]
+    end
+
+    UI["core:ui<br/>theme · components · UiError · formatPrice"]
+    Data["core:data<br/>Ktor client · DTOs · repositories"]
+    Domain["core:domain<br/>models · repository interfaces · use cases<br/>pure Kotlin, depends on nothing"]
+
+    App --> Shared
+    Shared --> Cat
+    Shared --> Enq
+    Shared -.-> Future
+    Shared --> Data
+    Shared --> UI
+    Shared --> Domain
+
+    Cat --> UI
+    Cat --> Domain
+    Enq --> UI
+    Enq --> Domain
+    Future -.-> UI
+    Future -.-> Domain
+
+    UI --> Domain
+    Data --> Domain
+
+    classDef future stroke-dasharray: 5 5,fill:none
+    class Future future
+```
+
+The rules this enforces:
+
+- `core:domain` is the centre and depends on nothing, so business rules can't leak into Android or network code.
+- Features see only `core:domain` and `core:ui`. They never see `core:data`, so the API can change without touching a screen.
+- Features never depend on each other. Catalogue opens Enquiry through `AppNavHost` in `shared`, which is the only module that knows every feature.
+- `shared` is the only module that knows about `core:data`: Koin binds the repository interfaces to their Ktor implementations there.
+
+**Adding a feature (dotted box):** create `feature:cart` depending on `core:domain` and `core:ui`, add its
+repository interface to `core:domain` and the implementation to `core:data`, then register it in `shared`
+(one Koin binding and one navigation entry). No existing feature changes.
+
 ### Architecture
 
 ```mermaid
