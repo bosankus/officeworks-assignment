@@ -136,3 +136,5 @@ Domain -> data -> UI. Don't start a layer until the previous one compiles and it
 - Tests use `app.inject` with fixtures and fakes. No network in tests.
 - `npm run check` (typecheck, lint, tests, coverage floor) must pass before backend work is called done.
 - TypeScript stays on 6.0 until typescript-eslint supports 7.
+- Install with `npm ci`, not `npm install`. Commit `package-lock.json` only when a dependency changed: npm can
+  rewrite it for the current machine and drop other platforms' native packages, which breaks CI on Linux.
