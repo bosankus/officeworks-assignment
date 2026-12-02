@@ -45,14 +45,17 @@ Slugs are URL-safe. Fake Store category names (`men's clothing`) are display nam
 }
 ```
 
-| HTTP | `code` |
-|---|---|
-| 400 | `VALIDATION_ERROR` |
-| 404 | `NOT_FOUND` |
-| 409 | `IDEMPOTENCY_KEY_REUSED` |
-| 429 | `RATE_LIMITED` |
-| 500 | `INTERNAL_ERROR` |
-| 502 | `UPSTREAM_ERROR` (product source or mail server unavailable; safe to retry) |
+- **400 `VALIDATION_ERROR`**: invalid input. A field breaks a rule (`fieldErrors` says which), the
+  `Idempotency-Key` is missing or malformed, the search query is blank or too long, the product id isn't a
+  number, or the body can't be read (`fieldErrors: []`).
+- **404 `NOT_FOUND`**: unknown product id or category slug (including an enquiry's `productId`), or an
+  unknown route.
+- **409 `IDEMPOTENCY_KEY_REUSED`**: an `Idempotency-Key` already used for an enquiry with a different body.
+- **429 `RATE_LIMITED`**: more than 5 enquiries, or 300 requests overall, a minute from one IP. Rejected
+  enquiries count too.
+- **500 `INTERNAL_ERROR`**: an unexpected server bug. Details are logged, never returned.
+- **502 `UPSTREAM_ERROR`**: the product source is down with no cached catalogue, or the mail server couldn't
+  send the enquiry. Safe to retry.
 
 `fieldErrors[].code` is one of `REQUIRED`, `INVALID_FORMAT`, `TOO_LONG`. `fieldErrors` is only present
 on `VALIDATION_ERROR`. Messages are for developers; clients should branch on `code`.

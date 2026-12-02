@@ -21,6 +21,6 @@ class GetCategoryPageUseCase(private val repository: ProductRepository, private 
     }
 
     companion object {
-        const val DEFAULT_TOP_RATED_COUNT = 5
+        const val DEFAULT_TOP_RATED_COUNT = 3
     }
 }
